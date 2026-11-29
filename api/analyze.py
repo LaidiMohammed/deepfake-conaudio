@@ -1,8 +1,11 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
+import json
 import os
 import base64
+import urllib.request
+import urllib.error
 
 app = FastAPI(title="ConAudio Detector API")
 
@@ -15,6 +18,7 @@ app.add_middleware(
 
 HF_TOKEN = os.environ.get("HF_TOKEN")
 MODEL_ID = "mo-thecreator/Deepfake-audio-detection"
+HF_URL = f"https://api-inference.huggingface.co/models/{MODEL_ID}"
 
 
 @app.get("/api/health")
@@ -24,28 +28,49 @@ def health():
             "hf_token_set": bool(HF_TOKEN)}
 
 
-def _extract_result(result):
-    """Récupère label/score depuis un objet ou un dict (versions HF différentes)."""
-    if isinstance(result, list) and result:
-        result = result[0]
-    if hasattr(result, "label"):
-        return str(result.label), float(result.score)
-    if isinstance(result, dict):
-        return str(result.get("label", "")), float(result.get("score", 0))
+def _call_inference_sync(audio_bytes: bytes):
+    """Appel direct à l'API d'inférence HF (évite InferenceClient / StopIteration)."""
+    req = urllib.request.Request(
+        HF_URL,
+        data=audio_bytes,
+        headers={
+            "Authorization": f"Bearer {HF_TOKEN}",
+            "Content-Type": "audio/wav",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _normalize(result):
+    if isinstance(result, list):
+        if not result:
+            return "", 0.0
+        top = result[0]
+    else:
+        top = result
+    if isinstance(top, dict):
+        return str(top.get("label", "")), float(top.get("score", 0))
+    if hasattr(top, "label"):
+        return str(top.label), float(top.score)
     return "", 0.0
 
 
-def _hf_sync(audio_bytes: bytes):
-    """Appel synchrone au client HF (doit tourner hors de la boucle asyncio)."""
-    from huggingface_hub import InferenceClient
-    client = InferenceClient(token=HF_TOKEN)
-    # audio_classification accepte bytes : on passe les octets bruts
-    return client.audio_classification(audio=audio_bytes, model=MODEL_ID)
+async def analyze_bytes(audio_bytes: bytes):
+    if not HF_TOKEN:
+        raise HTTPException(status_code=500, detail="HF_TOKEN manquant (à définir sur Vercel)")
+    try:
+        result = await asyncio.to_thread(_call_inference_sync, audio_bytes)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "ignore")[:200]
+        if e.code == 503 or "loading" in body.lower():
+            raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
+        raise HTTPException(status_code=502, detail=f"HF HTTP {e.code}: {body}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erreur API HF: {str(e)[:200]}")
 
-
-async def _call_hf(audio_bytes: bytes):
-    result = await asyncio.to_thread(_hf_sync, audio_bytes)
-    label, score = _extract_result(result)
+    label, score = _normalize(result)
     l = label.lower()
     is_fake = l in ("fake", "spoof", "ai", "deepfake", "synthetic")
     final_score = score * 100 if is_fake else (1 - score) * 100
@@ -60,9 +85,6 @@ async def _call_hf(audio_bytes: bytes):
 @app.post("/api/analyze")
 @app.post("/analyze")
 async def analyze(request: Request, file: UploadFile = File(None)):
-    if not HF_TOKEN:
-        raise HTTPException(status_code=500, detail="HF_TOKEN manquant (à définir sur Vercel)")
-
     audio_bytes = None
     if file is not None:
         audio_bytes = await file.read()
@@ -77,13 +99,4 @@ async def analyze(request: Request, file: UploadFile = File(None)):
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio manquant (fichier ou base64)")
 
-    try:
-        return await _call_hf(audio_bytes)
-    except Exception as e:
-        msg = str(e).lower()
-        if "loading" in msg or "503" in msg:
-            raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
-        raise HTTPException(status_code=500, detail=f"Erreur API HF: {str(e)[:200]}")
-
-
-# Les fonctions Vercel Python attendent une variable `app` (ASGI) — c'est fait ci-dessus.
+    return await analyze_bytes(audio_bytes)
