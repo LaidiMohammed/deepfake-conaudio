@@ -4,11 +4,13 @@ import { createTerrain } from "./terrain.js";
 const $ = (s) => document.querySelector(s);
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-const DEFAULT_API_URL = "https://deepfake-conaudio.vercel.app/api/analyze";
+const DEFAULT_API_URL = "https://detecte-conaudio.vercel.app/api/analyze";
 /* Seules ces origines peuvent transmettre un signal au Détecteur. */
 const trusted = (o) =>
   o === "https://conaudio.vercel.app" ||
-  /^https:\/\/conaudio-[a-z0-9]+-hamadalaidi14-gmailcoms-projects\.vercel\.app$/.test(o) ||
+  o === "https://deepfake-conaudio.vercel.app" ||
+  o === "https://detecte-conaudio.vercel.app" ||
+  /^https:\/\/(conaudio|deepfake-conaudio|detecte-conaudio)-[a-z0-9]+-hamadalaidi14-gmailcoms-projects\.vercel\.app$/.test(o) ||
   (local && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o));
 
 const terrain = createTerrain($("#terrain"));
@@ -275,6 +277,21 @@ $("#play").onclick = playSignal;
 $("#api").onchange = () => { try { localStorage.setItem("conaudio-api-url", apiUrl()); } catch {} ping(); };
 $("#resetApi").onclick = () => { try { localStorage.removeItem("conaudio-api-url"); } catch {} $("#api").value = configUrl; ping(); };
 
+/* Resultat du Simulateur via ?analysis= */
+try {
+  const p = new URLSearchParams(location.search).get("analysis");
+  if (p) {
+    const r = JSON.parse(p);
+    log("Resultat recu du Simulateur Red Team", "ok");
+    show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
+      r.verdict === "synthetic" ? "Le modèle classe cette voix comme générée par IA." : "Le modèle classe cette voix comme authentique.");
+    setGauge(r.score);
+    $("#raw").textContent = "Étiquette " + r.raw_label + ", probabilité brute " + (Number(r.raw_score) * 100).toFixed(1) + " %";
+    $("#report").textContent = "Analyse reçue du Simulateur.\nScore : " + r.score + "/100\nVerdict : " + r.verdict + "\nÉtiquette : " + r.raw_label;
+    $("#reportSource").textContent = "Simulateur Red Team";
+  }
+} catch (e) { log("Paramètre analysis invalide", "warn"); }
+
 log("Détecteur initialisé", "ok");
 configure().then(() => {
   setInterval(ping, 10000);
@@ -289,5 +306,5 @@ configure().then(() => {
     await load(e.data.wav, String(e.data.name).slice(0, 80));
     analyse();
   });
-  window.opener.postMessage({ type: "conaudio-ready" }, "*");
+  window.opener.postMessage({ type: "conaudio-ready" }, location.origin);
 });
