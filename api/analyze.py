@@ -70,7 +70,8 @@ async def analyze_bytes(audio_bytes: bytes):
             raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
         raise HTTPException(status_code=502, detail=f"HF HTTP {code}: {body}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erreur API HF: {str(e)[:200]}")
+        import traceback
+        raise HTTPException(status_code=500, detail=f"Erreur API HF: {str(e)[:200]} | {traceback.format_exc()[-600:]}")
 
     label, score = _normalize(result)
     l = label.lower()
