@@ -5,7 +5,7 @@ import os
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-DEFAULT_API_URL = "https://deepfake-conaudio.vercel.app/api/analyze"
+DEFAULT_API_URL = "https://detecte-conaudio.vercel.app/api/analyze"
 
 
 @app.get("/api/config")
