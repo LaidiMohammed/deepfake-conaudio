@@ -16,7 +16,7 @@ app.add_middleware(
 
 HF_TOKEN = os.environ.get("HF_TOKEN")
 MODEL_ID = "mo-thecreator/Deepfake-audio-detection"
-HF_URL = f"https://api-inference.huggingface.co/models/{MODEL_ID}"
+HF_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_ID}"
 
 
 @app.get("/api/health")
