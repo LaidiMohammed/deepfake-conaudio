@@ -19,6 +19,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 MODEL_ID = os.environ.get("LOCAL_MODEL", "garystafford/wav2vec2-deepfake-voice-detector")
+HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 app = FastAPI(title="ConAudio Local Detector")
 app.add_middleware(
@@ -35,22 +36,56 @@ _torch = None
 _load_error = None
 
 
+def _from_pretrained(cls, model_id, token):
+    """Compatibilité transformers >=4.x (`token`) et anciennes versions (`use_auth_token`)."""
+    try:
+        return cls.from_pretrained(model_id, token=token)
+    except TypeError:
+        return cls.from_pretrained(model_id, use_auth_token=token)
+
+
 def _load_model():
     global _processor, _model, _torch, _load_error
     if _model is not None or _load_error is not None:
         return
+
+    # 1) Vérification explicite du token AVANT tout chargement
+    if not HF_TOKEN:
+        _load_error = (
+            "HF_TOKEN manquant. Dans PowerShell : "
+            "$env:HF_TOKEN='hf_...' puis relance uvicorn."
+        )
+        print("ERREUR: " + _load_error, flush=True)
+        return
+
     try:
+        import traceback
         import torch
-        from transformers import AutoModelForAudioClassification, AutoProcessor
-        print(f"Chargement du modèle {MODEL_ID} ...", flush=True)
-        _processor = AutoProcessor.from_pretrained(MODEL_ID)
-        _model = AutoModelForAudioClassification.from_pretrained(MODEL_ID)
+        from transformers import (
+            AutoFeatureExtractor,
+            AutoModelForAudioClassification,
+            AutoProcessor,
+        )
+
+        print(f"Chargement du modèle {MODEL_ID} (token HF fourni) ...", flush=True)
+
+        # 2) Processor (avec repli sur FeatureExtractor si le repo n'a pas de tokenizer)
+        try:
+            _processor = _from_pretrained(AutoProcessor, MODEL_ID, HF_TOKEN)
+        except Exception as e_proc:
+            print(f"AutoProcessor indisponible ({e_proc}) -> AutoFeatureExtractor", flush=True)
+            _processor = _from_pretrained(AutoFeatureExtractor, MODEL_ID, HF_TOKEN)
+
+        # 3) Modèle
+        _model = _from_pretrained(AutoModelForAudioClassification, MODEL_ID, HF_TOKEN)
         _model.eval()
         _torch = torch
         print("Modèle chargé.", flush=True)
     except Exception as e:
-        _load_error = str(e)
-        print(f"ERREUR chargement modèle: {e}", flush=True)
+        import traceback
+        _load_error = f"{type(e).__name__}: {e}"
+        print(f"ERREUR chargement modèle: {_load_error}", flush=True)
+        print(traceback.format_exc(), flush=True)
 
 
 @app.on_event("startup")
@@ -66,6 +101,7 @@ def health():
         "service": "conaudio-local-detector",
         "model": MODEL_ID,
         "model_loaded": _model is not None,
+        "hf_token_set": bool(HF_TOKEN),
         "error": _load_error,
     }
 
