@@ -1,6 +1,5 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-import asyncio
 import json
 import os
 import base64
@@ -27,10 +26,10 @@ def health():
             "hf_token_set": bool(HF_TOKEN)}
 
 
-def _call_inference_sync(audio_bytes: bytes):
-    """Appel direct à l'API d'inférence HF via httpx."""
-    with httpx.Client(timeout=90.0) as client:
-        resp = client.post(
+async def _call_inference(audio_bytes: bytes):
+    """Appel HTTP asynchrone (pas de thread : le sandbox Vercel bloque les sockets dans un thread)."""
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        resp = await client.post(
             HF_URL,
             content=audio_bytes,
             headers={
@@ -39,10 +38,9 @@ def _call_inference_sync(audio_bytes: bytes):
             },
         )
     if resp.status_code >= 400:
-        err = httpx.HTTPStatusError(
+        raise httpx.HTTPStatusError(
             f"HTTP {resp.status_code}", request=resp.request, response=resp
         )
-        raise err
     return json.loads(resp.text)
 
 
@@ -64,7 +62,7 @@ async def analyze_bytes(audio_bytes: bytes):
     if not HF_TOKEN:
         raise HTTPException(status_code=500, detail="HF_TOKEN manquant (à définir sur Vercel)")
     try:
-        result = await asyncio.to_thread(_call_inference_sync, audio_bytes)
+        result = await _call_inference(audio_bytes)
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
         body = e.response.text[:200]
