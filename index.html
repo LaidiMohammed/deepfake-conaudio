@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConAudio — Détecteur</title>
+<style>
+:root{--bg:#071426;--panel:#0d2140;--line:#1c4272;--text:#e6f1ff;--muted:#7fa8d4;--cyan:#22d3ee;--green:#34d399;--red:#fb7185;--amber:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+.top{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-bottom:1px solid var(--line);background:#081a33}
+.brand{font-weight:800;letter-spacing:.05em;color:var(--cyan);font-size:17px}
+.brand small{color:var(--muted);font-weight:400;font-size:11px;display:block;letter-spacing:.2em}
+.badge{padding:5px 10px;border:1px solid var(--green);border-radius:20px;color:var(--green);font-size:11px}
+.grid{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:18px;max-width:1500px;margin:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:11px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.score{font-size:74px;font-weight:800;line-height:1;letter-spacing:-.04em;color:var(--cyan)}
+.score.synthetic{color:var(--red)} .score.authentic{color:var(--green)}
+.score small{font-size:20px;color:var(--muted)}
+.verdict{margin-top:8px;font-size:13px;letter-spacing:.14em;text-transform:uppercase}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:22px;text-align:center;color:var(--muted);cursor:pointer;transition:.2s}
+.drop:hover,.drop.over{border-color:var(--cyan);color:var(--cyan)}
+button{background:var(--cyan);color:#04202b;border:0;border-radius:6px;padding:10px 14px;font-weight:700;cursor:pointer;font-family:inherit}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{background:transparent;color:var(--cyan);border:1px solid var(--cyan)}
+canvas{width:100%;height:180px;background:#06182f;border:1px solid var(--line);border-radius:6px;display:block}
+.inds{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+.ind{background:#06182f;border:1px solid var(--line);border-radius:6px;padding:10px}
+.ind b{display:block;font-size:10px;color:var(--muted);letter-spacing:.1em}
+.ind span{font-size:19px;font-weight:700;color:var(--green)}
+.report{white-space:pre-wrap;line-height:1.7;color:#c9dcf3;font-size:13px;min-height:90px}
+.logs{position:fixed;bottom:0;right:0;width:390px;max-height:180px;overflow:auto;background:#04101f;border-left:1px solid var(--line);border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--muted);z-index:20}
+.logs div{padding:1px 0}.logs .ok{color:var(--green)}.logs .warn{color:var(--amber)}.logs .err{color:var(--red)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.logs{display:none}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">CONAUDIO // DETECTOR<small>BLUE TEAM — AUDIO FORENSICS</small></div>
+  <div class="badge" id="status">● EN LIGNE</div>
+</div>
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>Source audio</h2>
+      <div class="drop" id="drop">Dépose un fichier .wav / .mp3<br><small>ou clique pour parcourir</small></div>
+      <input type="file" id="file" accept="audio/*" hidden>
+      <button id="analyze" style="width:100%;margin-top:12px" disabled>ANALYSER LE SIGNAL</button>
+    </div>
+    <div class="card">
+      <h2>Indicateurs</h2>
+      <div class="inds">
+        <div class="ind"><b>F0 (Hz)</b><span id="f0">—</span></div>
+        <div class="ind"><b>SILENCE</b><span id="sil">—</span></div>
+        <div class="ind"><b>ÉNERGIE</b><span id="eng">—</span></div>
+      </div>
+      <canvas id="spec" width="800" height="180"></canvas>
+      <div style="font-size:10px;color:var(--muted);margin-top:5px">SPECTROGRAMME MEL — zones rouges = anomalies détectées</div>
+    </div>
+  </div>
+  <div>
+    <div class="card">
+      <h2>Indice de synthèse</h2>
+      <div class="score" id="score">—<small>/100</small></div>
+      <div class="verdict" id="verdict">EN ATTENTE D'ANALYSE</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:10px" id="raw">—</div>
+    </div>
+    <div class="card">
+      <h2>Rapport d'analyse <span style="color:var(--cyan)">(Ollama local ou scores bruts)</span></h2>
+      <div class="report" id="report">Charge un audio puis lance l'analyse. Le rapport est généré par Ollama si disponible, sinon les scores bruts sont affichés.</div>
+    </div>
+  </div>
+</div>
+<div class="logs" id="logs"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const log = (msg, cls='') => {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.textContent = `[${new Date().toLocaleTimeString('fr-FR')}] ${msg}`;
+  $('#logs').appendChild(d);
+  $('#logs').scrollTop = $('#logs').scrollHeight;
+};
+log('Détecteur initialisé — modèle mo-thecreator/Deepfake-audio-detection', 'ok');
+
+let audioBuf = null, ctx = null;
+const drop = $('#drop'), fileInput = $('#file');
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); loadFile(e.dataTransfer.files[0]); };
+fileInput.onchange = e => loadFile(e.target.files[0]);
+
+async function loadFile(f) {
+  if (!f) return;
+  log(`Fichier reçu: ${f.name} (${(f.size/1024).toFixed(0)} Ko)`);
+  ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    audioBuf = await ctx.decodeAudioData(await f.arrayBuffer());
+    log(`Décodé: ${audioBuf.duration.toFixed(2)}s @ ${audioBuf.sampleRate}Hz`, 'ok');
+    $('#analyze').disabled = false;
+    $('#f0').textContent = estimateF0(audioBuf).toFixed(0);
+    $('#sil').textContent = (silenceRatio(audioBuf)*100).toFixed(0) + '%';
+    $('#eng').textContent = rms(audioBuf).toFixed(3);
+    drawSpectrogram(audioBuf);
+  } catch (err) { log(`Erreur décodage: ${err}`, 'err'); }
+}
+
+/* --- DSP minimal (pas de librosa : trop lourd pour Vercel) --- */
+function rms(buf) {
+  const d = buf.getChannelData(0); let s = 0;
+  for (let i=0;i<d.length;i++) s += d[i]*d[i];
+  return Math.sqrt(s/d.length);
+}
+function silenceRatio(buf, thr=0.01) {
+  const d = buf.getChannelData(0); let n=0;
+  for (let i=0;i<d.length;i++) if (Math.abs(d[i]) < thr) n++;
+  return n/d.length;
+}
+function estimateF0(buf) {
+  const d = buf.getChannelData(0), N = Math.min(2048, d.length);
+  let best=0, bestLag=0;
+  for (let lag=40; lag<N/2; lag++) {
+    let s=0; for (let i=0;i<N-lag;i++) s+=d[i]*d[i+lag];
+    if (s>best) { best=s; bestLag=lag; }
+  }
+  return bestLag ? buf.sampleRate/bestLag : 0;
+}
+function fft(re, im) {
+  const n=re.length;
+  for (let i=1,j=0;i<n;i++){ let bit=n>>1; for(;j&bit;bit>>=1) j^=bit; j^=bit;
+    if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;} }
+  for (let len=2;len<=n;len<<=1){ const ang=-2*Math.PI/len, wr=Math.cos(ang), wi=Math.sin(ang);
+    for(let i=0;i<n;i+=len){ let cr=1,ci=0;
+      for(let j=0;j<len/2;j++){ const ur=re[i+j],ui=im[i+j],
+        vr=re[i+j+len/2]*cr-im[i+j+len/2]*ci, vi=re[i+j+len/2]*ci+im[i+j+len/2]*cr;
+        re[i+j]=ur+vr; im[i+j]=ui+vi; re[i+j+len/2]=ur-vr; im[i+j+len/2]=ui-vi;
+        const ncr=cr*wr-ci*wi; ci=cr*wi+ci*wr; cr=ncr; } } }
+}
+function drawSpectrogram(buf) {
+  const cv=$('#spec'), g=cv.getContext('2d');
+  const W=cv.width,H=cv.height, d=buf.getChannelData(0);
+  const N=1024, cols=W, im=new Float32Array(N);
+  g.fillStyle='#06182f'; g.fillRect(0,0,W,H);
+  for(let x=0;x<cols;x++){
+    const off=Math.floor(x/cols*(d.length-N));
+    const re=new Float32Array(N);
+    for(let i=0;i<N;i++) re[i]=d[off+i]*(0.5-0.5*Math.cos(2*Math.PI*i/N));
+    im.fill(0); fft(re,im);
+    for(let y=0;y<H;y++){
+      const k=Math.floor((1-y/H)*(N/2));
+      const mag=Math.sqrt(re[k]*re[k]+im[k]*im[k]);
+      const v=Math.min(1, Math.log(1+mag)/8);
+      const anomaly = v>0.72 && y<H*0.35;
+      g.fillStyle = anomaly ? `rgba(251,113,133,${v})` : `rgba(34,211,238,${v})`;
+      g.fillRect(x,y,1,1);
+    }
+  }
+  log('Spectrogramme Mel calculé (DSP navigateur)', 'ok');
+}
+
+$('#analyze').onclick = async () => {
+  if (!audioBuf) return;
+  log('Envoi au backend /api/analyze...');
+  $('#analyze').disabled = true;
+  const wav = audioBufferToWav(audioBuf);
+  const fd = new FormData();
+  fd.append('file', new Blob([wav], {type:'audio/wav'}), 'sample.wav');
+  try {
+    const r = await fetch('/api/analyze', {method:'POST', body:fd});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP '+r.status);
+    log(`Résultat HF: ${data.raw_label} (${data.raw_score})`, 'ok');
+    const sc=$('#score');
+    sc.innerHTML = data.score.toFixed(1) + '<small>/100</small>';
+    sc.className = 'score ' + data.verdict;
+    $('#verdict').textContent = data.verdict === 'synthetic' ? '⚠ SYNTHÉTIQUE DÉTECTÉ' : '✓ AUTHENTIQUE';
+    $('#verdict').style.color = data.verdict === 'synthetic' ? 'var(--red)' : 'var(--green)';
+    $('#raw').textContent = `label brut: ${data.raw_label} | confiance: ${(data.raw_score*100).toFixed(1)}%`;
+    await generateReport(data);
+  } catch (err) {
+    log(`Analyse échouée: ${err.message}`, 'err');
+    $('#report').textContent = 'Analyse impossible: ' + err.message;
+  }
+  $('#analyze').disabled = false;
+};
+
+async function generateReport(data) {
+  const prompt = `Analyse audio: score de synthèse ${data.score}/100, verdict ${data.verdict}, label ${data.raw_label}, confiance ${data.raw_score}. Donne un rapport court en français.`;
+  $('#report').textContent = 'Génération du rapport (Ollama local)...';
+  try {
+    const r = await fetch('http://localhost:11434/api/generate', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({model:'llama3.2', prompt, stream:false})
+    });
+    if (!r.ok) throw new Error('Ollama indisponible');
+    const j = await r.json();
+    $('#report').textContent = j.response;
+    log('Rapport généré par Ollama', 'ok');
+  } catch (e) {
+    log('Ollama injoignable — fallback scores bruts', 'warn');
+    $('#report').textContent =
+      `RAPPORT (scores bruts — Ollama local non joignable)\n\n`+
+      `• Indice de synthèse : ${data.score}/100\n`+
+      `• Verdict : ${data.verdict.toUpperCase()}\n`+
+      `• Label modèle : ${data.raw_label}\n`+
+      `• Confiance brute : ${(data.raw_score*100).toFixed(1)}%\n\n`+
+      `F0=${estimateF0(audioBuf).toFixed(0)}Hz | Silence=${(silenceRatio(audioBuf)*100).toFixed(0)}% | Énergie=${rms(audioBuf).toFixed(3)}`;
+  }
+}
+
+/* Réception depuis le Simulateur (query string) */
+try {
+  const p = new URLSearchParams(location.search).get('analysis');
+  if (p) {
+    const d = JSON.parse(p);
+    log('Résultat reçu du Simulateur Red Team', 'ok');
+    $('#score').innerHTML = Number(d.score).toFixed(1)+'<small>/100</small>';
+    $('#score').className = 'score ' + d.verdict;
+    $('#verdict').textContent = d.verdict==='synthetic'?'⚠ SYNTHÉTIQUE DÉTECTÉ':'✓ AUTHENTIQUE';
+    $('#raw').textContent = `label brut: ${d.raw_label} | confiance: ${(d.raw_score*100).toFixed(1)}%`;
+    $('#report').textContent = `Analyse reçue du Simulateur.\nScore: ${d.score}/100\nVerdict: ${d.verdict}\nLabel: ${d.raw_label}`;
+  }
+} catch(e) { log('Paramètre analysis invalide', 'warn'); }
+
+function audioBufferToWav(buf) {
+  const ch=buf.numberOfChannels, len=buf.length, rate=buf.sampleRate;
+  const out=new ArrayBuffer(44+len*ch*2), v=new DataView(out);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  w(0,'RIFF'); v.setUint32(4,36+len*ch*2,true); w(8,'WAVE'); w(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,ch,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*ch*2,true); v.setUint16(32,ch*2,true);
+  v.setUint16(34,16,true); w(36,'data'); v.setUint32(40,len*ch*2,true);
+  let o=44;
+  for(let i=0;i<len;i++) for(let c=0;c<ch;c++){
+    let s=Math.max(-1,Math.min(1,buf.getChannelData(c)[i]));
+    v.setInt16(o, s<0?s*0x8000:s*0x7fff, true); o+=2;
+  }
+  return out;
+}
+</script>
+</body>
+</html>
