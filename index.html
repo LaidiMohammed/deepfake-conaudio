@@ -74,7 +74,7 @@ canvas{width:100%;height:180px;background:#06182f;border:1px solid var(--line);b
 </div>
 <div class="logs" id="logs"></div>
 
-<script>
+<script type="module">
 const $ = s => document.querySelector(s);
 const log = (msg, cls='') => {
   const d = document.createElement('div');
@@ -83,7 +83,19 @@ const log = (msg, cls='') => {
   $('#logs').appendChild(d);
   $('#logs').scrollTop = $('#logs').scrollHeight;
 };
-log('Détecteur initialisé — modèle mo-thecreator/Deepfake-audio-detection', 'ok');
+log('Détecteur initialisé — mode détection', 'ok');
+
+/* URL de l'API : lue au runtime depuis /api/config (variable VITE_API_URL sur Vercel).
+   Fallback intégré : ancienne API Vercel si la variable n'est pas définie. */
+const DEFAULT_API_URL = 'https://deepfake-conaudio.vercel.app/api/analyze';
+let API_URL = DEFAULT_API_URL;
+try {
+  const cfg = await fetch('/api/config').then(r => r.json());
+  if (cfg.api_url) API_URL = cfg.api_url;
+  log(`API: ${API_URL} (mode ${cfg.mode || 'vercel'})`, 'ok');
+} catch (e) {
+  log(`Config indisponible, fallback ${API_URL}`, 'warn');
+}
 
 let audioBuf = null, ctx = null;
 const drop = $('#drop'), fileInput = $('#file');
@@ -169,7 +181,7 @@ $('#analyze').onclick = async () => {
   const fd = new FormData();
   fd.append('file', new Blob([wav], {type:'audio/wav'}), 'sample.wav');
   try {
-    const r = await fetch('/api/analyze', {method:'POST', body:fd});
+    const r = await fetch(API_URL, {method:'POST', body:fd});
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP '+r.status);
     log(`Résultat HF: ${data.raw_label} (${data.raw_score})`, 'ok');
