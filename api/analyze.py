@@ -1,8 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+import asyncio
 import os
-import json
 import base64
 
 app = FastAPI(title="ConAudio Detector API")
@@ -36,11 +35,16 @@ def _extract_result(result):
     return "", 0.0
 
 
-async def _call_hf(audio_bytes: bytes):
+def _hf_sync(audio_bytes: bytes):
+    """Appel synchrone au client HF (doit tourner hors de la boucle asyncio)."""
     from huggingface_hub import InferenceClient
     client = InferenceClient(token=HF_TOKEN)
-    # audio_classication accepte bytes ou chemin ; on passe les octets bruts
-    result = client.audio_classification(audio=audio_bytes, model=MODEL_ID)
+    # audio_classification accepte bytes : on passe les octets bruts
+    return client.audio_classification(audio=audio_bytes, model=MODEL_ID)
+
+
+async def _call_hf(audio_bytes: bytes):
+    result = await asyncio.to_thread(_hf_sync, audio_bytes)
     label, score = _extract_result(result)
     l = label.lower()
     is_fake = l in ("fake", "spoof", "ai", "deepfake", "synthetic")
