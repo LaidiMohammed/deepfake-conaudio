@@ -37,7 +37,14 @@ _load_error = None
 
 
 def _from_pretrained(cls, model_id, token):
-    """Compatibilité transformers >=4.x (`token`) et anciennes versions (`use_auth_token`)."""
+    """Passe le token uniquement s'il est non vide.
+
+    Un token vide ('' ) produit un header `Authorization: Bearer ` invalide
+    -> `Illegal header value b'Bearer '`. Le modèle étant public, on omet
+    simplement le paramètre pour un téléchargement anonyme.
+    """
+    if not token:
+        return cls.from_pretrained(model_id)
     try:
         return cls.from_pretrained(model_id, token=token)
     except TypeError:
@@ -49,14 +56,10 @@ def _load_model():
     if _model is not None or _load_error is not None:
         return
 
-    # 1) Vérification explicite du token AVANT tout chargement
+    # 1) Token optionnel : le modèle est PUBLIC, le téléchargement local ne nécessite pas de token.
+    #    (Le mode HF Inference, lui, exigeait un token — plus utilisé ici.)
     if not HF_TOKEN:
-        _load_error = (
-            "HF_TOKEN manquant. Dans PowerShell : "
-            "$env:HF_TOKEN='hf_...' puis relance uvicorn."
-        )
-        print("ERREUR: " + _load_error, flush=True)
-        return
+        print("INFO: HF_TOKEN absent -> chargement anonyme du modele public (aucun credit requis).", flush=True)
 
     try:
         import traceback
@@ -67,7 +70,8 @@ def _load_model():
             AutoProcessor,
         )
 
-        print(f"Chargement du modèle {MODEL_ID} (token HF fourni) ...", flush=True)
+        mode = "avec token HF" if HF_TOKEN else "anonyme (modele public)"
+        print(f"Chargement du modèle {MODEL_ID} ({mode}) ...", flush=True)
 
         # 2) Processor (avec repli sur FeatureExtractor si le repo n'a pas de tokenizer)
         try:
