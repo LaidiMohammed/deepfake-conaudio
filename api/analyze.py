@@ -50,6 +50,23 @@ def _normalize(result):
     return "", 0.0
 
 
+@app.get("/api/debug-models")
+async def debug_models():
+    """Endpoint temporaire: liste les providers dispo pour les modèles audio."""
+    out = {}
+    for m in ["mo-thecreator/Deepfake-audio-detection", "facebook/mms-tts-fra",
+              "IDENTIFAI/Deepfake-audio-detection", "speech-community/tts-fr"]:
+        try:
+            r = requests.get(
+                f"https://router.huggingface.co/api/models/{m}",
+                headers={"Authorization": f"Bearer {HF_TOKEN}"}, timeout=30,
+            )
+            out[m] = {"status": r.status_code, "body": r.text[:800]}
+        except Exception as e:
+            out[m] = {"error": str(e)[:200]}
+    return out
+
+
 @app.post("/api/analyze")
 @app.post("/analyze")
 async def analyze(request: Request, file: UploadFile = File(None)):
