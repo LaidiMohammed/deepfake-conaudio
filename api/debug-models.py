@@ -12,14 +12,24 @@ HF_TOKEN = os.environ.get("HF_TOKEN")
 @app.get("/api/debug-models")
 @app.get("/")
 def debug_models():
+    hdr = {"Authorization": f"Bearer {HF_TOKEN}"}
     out = {}
-    for m in ["mo-thecreator/Deepfake-audio-detection", "facebook/mms-tts-fra"]:
+    urls = [
+        "https://router.huggingface.co/api/models",
+        "https://huggingface.co/api/models/mo-thecreator/Deepfake-audio-detection?expand[]=siblings",
+        "https://router.huggingface.co/hf-inference/models/mo-thecreator/Deepfake-audio-detection",
+    ]
+    for u in urls:
         try:
-            r = requests.get(
-                f"https://router.huggingface.co/api/models/{m}",
-                headers={"Authorization": f"Bearer {HF_TOKEN}"}, timeout=30,
-            )
-            out[m] = {"status": r.status_code, "body": r.text[:1500]}
+            r = requests.get(u, headers=hdr, timeout=30)
+            out[u] = {"status": r.status_code, "body": r.text[:700]}
         except Exception as e:
-            out[m] = {"error": str(e)[:200]}
+            out[u] = {"error": str(e)[:200]}
+    # test avec un modèle connu supporté
+    r = requests.post(
+        "https://router.huggingface.co/hf-inference/models/sentence-transformers/all-MiniLM-L6-v2",
+        json={"inputs": "hello"},
+        headers=hdr, timeout=30,
+    )
+    out["known_model_test"] = {"status": r.status_code, "body": r.text[:300]}
     return out
