@@ -4,8 +4,7 @@ import asyncio
 import json
 import os
 import base64
-import urllib.request
-import urllib.error
+import httpx
 
 app = FastAPI(title="ConAudio Detector API")
 
@@ -29,18 +28,22 @@ def health():
 
 
 def _call_inference_sync(audio_bytes: bytes):
-    """Appel direct à l'API d'inférence HF (évite InferenceClient / StopIteration)."""
-    req = urllib.request.Request(
-        HF_URL,
-        data=audio_bytes,
-        headers={
-            "Authorization": f"Bearer {HF_TOKEN}",
-            "Content-Type": "audio/wav",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    """Appel direct à l'API d'inférence HF via httpx."""
+    with httpx.Client(timeout=90.0) as client:
+        resp = client.post(
+            HF_URL,
+            content=audio_bytes,
+            headers={
+                "Authorization": f"Bearer {HF_TOKEN}",
+                "Content-Type": "audio/wav",
+            },
+        )
+    if resp.status_code >= 400:
+        err = httpx.HTTPStatusError(
+            f"HTTP {resp.status_code}", request=resp.request, response=resp
+        )
+        raise err
+    return json.loads(resp.text)
 
 
 def _normalize(result):
@@ -62,11 +65,12 @@ async def analyze_bytes(audio_bytes: bytes):
         raise HTTPException(status_code=500, detail="HF_TOKEN manquant (à définir sur Vercel)")
     try:
         result = await asyncio.to_thread(_call_inference_sync, audio_bytes)
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "ignore")[:200]
-        if e.code == 503 or "loading" in body.lower():
+    except httpx.HTTPStatusError as e:
+        code = e.response.status_code
+        body = e.response.text[:200]
+        if code == 503 or "loading" in body.lower():
             raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
-        raise HTTPException(status_code=502, detail=f"HF HTTP {e.code}: {body}")
+        raise HTTPException(status_code=502, detail=f"HF HTTP {code}: {body}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur API HF: {str(e)[:200]}")
 
