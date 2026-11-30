@@ -323,12 +323,17 @@ try {
           log("Rechargement signal impossible (HTTP " + resp.status + ")", "warn");
         }
       } catch (e) { log("Signal distant indisponible", "warn"); }
-      show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
-        r.verdict === "synthetic" ? "Le modèle classe cette voix comme générée par IA." : "Le modèle classe cette voix comme authentique.");
-      setGauge(Number(r.score));
-      $("#raw").textContent = "Étiquette " + r.raw_label + ", probabilité brute " + (Number(r.raw_score) * 100).toFixed(1) + " %";
-      $("#report").textContent = "Analyse reçue du Simulateur.\nScore : " + r.score + "/100\nVerdict : " + r.verdict + "\nÉtiquette : " + r.raw_label;
-      $("#reportSource").textContent = "Simulateur Red Team";
+      // Appliquer le verdict APRES le chargement (l'animation de load() annule reveal())
+      const applyVerdict = () => {
+        show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
+          r.verdict === "synthetic" ? "Le modèle classe cette voix comme générée par IA." : "Le modèle classe cette voix comme authentique.");
+        setGauge(Number(r.score));
+        $("#raw").textContent = "Étiquette " + r.raw_label + ", probabilité brute " + (Number(r.raw_score) * 100).toFixed(1) + " %";
+        $("#report").textContent = "Analyse reçue du Simulateur.\nScore : " + r.score + "/100\nVerdict : " + r.verdict + "\nÉtiquette : " + r.raw_label;
+        $("#reportSource").textContent = "Simulateur Red Team";
+      };
+      applyVerdict();
+      setTimeout(applyVerdict, 900);
     })();
   }
 } catch (e) { log("Paramètre analysis invalide", "warn"); }
