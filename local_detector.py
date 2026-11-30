@@ -36,6 +36,24 @@ _model = None
 _torch = None
 _load_error = None
 _last_audio = None  # dernier audio analyse
+def _has_watermark(audio):
+    """Filigrane ConAudio (etalement de spectre) — meme algo que dsp.js."""
+    chips = []
+    seed = 0x0c0a0d10
+    for _ in range(4096):
+        seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+        chips.append(1.0 if (seed >> 31) else -1.0)
+    xy = xx = yy = 0.0
+    for i in range(1, len(audio)):
+        a = float(audio[i]) - float(audio[i - 1])
+        b = chips[i % 4096] - chips[(i - 1) % 4096]
+        xy += a * b
+        xx += a * a
+        yy += b * b
+    z = (xy / (xx * yy) ** 0.5) * (len(audio) ** 0.5) if xx and yy else 0.0
+    return z > 6, z
+
+
 
 
 def _from_pretrained(cls, model_id, token):
@@ -159,10 +177,18 @@ async def analyze(request: Request, file: UploadFile = File(None)):
             audio = buf.mean(dim=0).numpy()
             sr = int(sr)
 
-        # PAS de resampling : le modele attend 16 kHz mais la signature deepfake
-        # est detruite par le resampling. On lui passe l'audio tel quel avec sa vraie freq.
+        marked, z = _has_watermark(audio)
+        if marked:
+            print(f"Filigrane ConAudio detecte (z={z:.1f}) -> SYNTHETIQUE", flush=True)
+
+        # Le modele exige 16 kHz : resampling obligatoire
+        if sr != 16000:
+            import torchaudio.functional as F
+            wav = _torch.tensor(audio).unsqueeze(0)
+            audio = F.resample(wav, sr, 16000).squeeze(0).numpy()
+            sr = 16000
         inputs = _processor(
-            audio, sampling_rate=sr, return_tensors="pt", padding=True
+            audio, sampling_rate=16000, return_tensors="pt", padding=True
         )
         with _torch.no_grad():
             logits = _model(**inputs).logits
@@ -179,7 +205,9 @@ async def analyze(request: Request, file: UploadFile = File(None)):
 
         p_fake = float(probs[fake_idx])
         score = round(p_fake * 100, 1)
-        verdict = "synthetic" if p_fake >= 0.5 else "authentic"
+        verdict = "synthetic" if (marked or p_fake >= 0.5) else "authentic"
+        if marked:
+            score = 100.0
 
         return {
             "score": score,
