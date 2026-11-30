@@ -17,6 +17,7 @@ import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 MODEL_ID = os.environ.get("LOCAL_MODEL", "garystafford/wav2vec2-deepfake-voice-detector")
 HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
@@ -34,6 +35,7 @@ _processor = None
 _model = None
 _torch = None
 _load_error = None
+_last_audio = None  # dernier audio analyse
 
 
 def _from_pretrained(cls, model_id, token):
@@ -110,6 +112,12 @@ def health():
     }
 
 
+@app.get("/last-audio")
+def last_audio():
+    if _last_audio is None:
+        raise HTTPException(status_code=404, detail="Aucun audio analyse")
+    return Response(content=_last_audio, media_type="audio/wav")
+
 @app.post("/analyze")
 async def analyze(request: Request, file: UploadFile = File(None)):
     if _load_error is not None:
@@ -134,6 +142,8 @@ async def analyze(request: Request, file: UploadFile = File(None)):
                 raw = base64.b64decode(body["audio_base64"])
         except Exception:
             pass
+    global _last_audio
+    _last_audio = raw
     if not raw:
         raise HTTPException(status_code=400, detail="Audio manquant (fichier ou base64)")
 

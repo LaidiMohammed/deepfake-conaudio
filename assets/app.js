@@ -236,16 +236,22 @@ async function report(d, s) {
 
 /* ---------- Configuration et santé du moteur ---------- */
 async function ping() {
-  const url = apiUrl(), health = url.replace(/\/analyze\/?$/, "/health");
-  let state = "off", label = "injoignable";
+  // Toujours interroger le serveur LOCAL en priorite (les modeles tournent sur ce PC)
+  const local = "http://localhost:8001/health";
+  let label = "injoignable", ok = false;
   try {
-    const j = await (await fetch(health, { headers: headers(url), signal: AbortSignal.timeout(4000) })).json();
-    if (j.model_loaded === true) { state = "on"; label = "modèle local chargé"; }
-    else if (j.model_loaded === false) label = "modèle non chargé";
-    else if (j.ok) label = "API cloud (quota Hugging Face requis)";
-  } catch {}
-  if (url !== apiUrl()) return;
-  $("#health").dataset.state = state;
+    const j = await (await fetch(local, { signal: AbortSignal.timeout(12000) })).json();
+    if (j.model_loaded === true) { ok = true; label = "modele local charge"; }
+    else label = "modele non charge";
+  } catch (e) {
+    // repli : API courante (cloud)
+    try {
+      const url = apiUrl(), health = url.replace(/\/analyze\/?$/, "/health");
+      const j = await (await fetch(health, { headers: headers(url), signal: AbortSignal.timeout(12000) })).json();
+      if (j.ok) { ok = true; label = "API cloud"; }
+    } catch (e2) { label = "injoignable"; }
+  }
+  $("#health").dataset.state = ok ? "on" : "off";
   $("#health").textContent = "Moteur : " + label;
 }
 
@@ -277,18 +283,29 @@ $("#play").onclick = playSignal;
 $("#api").onchange = () => { try { localStorage.setItem("conaudio-api-url", apiUrl()); } catch {} ping(); };
 $("#resetApi").onclick = () => { try { localStorage.removeItem("conaudio-api-url"); } catch {} $("#api").value = configUrl; ping(); };
 
-/* Resultat du Simulateur via ?analysis= */
+/* Resultat du Simulateur via ?analysis= : recharge AUSSI le signal */
 try {
   const p = new URLSearchParams(location.search).get("analysis");
   if (p) {
     const r = JSON.parse(p);
     log("Resultat recu du Simulateur Red Team", "ok");
-    show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
-      r.verdict === "synthetic" ? "Le modèle classe cette voix comme générée par IA." : "Le modèle classe cette voix comme authentique.");
-    setGauge(r.score);
-    $("#raw").textContent = "Étiquette " + r.raw_label + ", probabilité brute " + (Number(r.raw_score) * 100).toFixed(1) + " %";
-    $("#report").textContent = "Analyse reçue du Simulateur.\nScore : " + r.score + "/100\nVerdict : " + r.verdict + "\nÉtiquette : " + r.raw_label;
-    $("#reportSource").textContent = "Simulateur Red Team";
+    (async () => {
+      try {
+        const base = (apiUrl() || "").replace(/\/analyze\/?$/, "");
+        const resp = await fetch(base + "/last-audio", { signal: AbortSignal.timeout(5000) });
+        if (resp.ok) {
+          const ab = await resp.arrayBuffer();
+          await load(ab, "signal_du_simulateur.wav");
+          log("Signal recharge : spectrogramme et indicateurs OK", "ok");
+        }
+      } catch (e) { log("Signal distant indisponible", "warn"); }
+      show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
+        r.verdict === "synthetic" ? "Le modèle classe cette voix comme générée par IA." : "Le modèle classe cette voix comme authentique.");
+      setGauge(Number(r.score));
+      $("#raw").textContent = "Étiquette " + r.raw_label + ", probabilité brute " + (Number(r.raw_score) * 100).toFixed(1) + " %";
+      $("#report").textContent = "Analyse reçue du Simulateur.\nScore : " + r.score + "/100\nVerdict : " + r.verdict + "\nÉtiquette : " + r.raw_label;
+      $("#reportSource").textContent = "Simulateur Red Team";
+    })();
   }
 } catch (e) { log("Paramètre analysis invalide", "warn"); }
 
