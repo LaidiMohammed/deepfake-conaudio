@@ -1,6 +1,6 @@
 """
 ConAudio — Détecteur LOCAL (mode soutenance, sans Hugging Face Inference).
-Utilise garystafford/wav2vec2-deepfake-voice-detector en local via transformers.
+Utilise mo-thecreator/Deepfake-audio-detection en local via transformers.
 
 Lancement :
     uvicorn local_detector:app --host 0.0.0.0 --port 8000
@@ -19,7 +19,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-MODEL_ID = os.environ.get("LOCAL_MODEL", "garystafford/wav2vec2-deepfake-voice-detector")
+MODEL_ID = os.environ.get("LOCAL_MODEL", "mo-thecreator/Deepfake-audio-detection")
 HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 app = FastAPI(title="ConAudio Local Detector")
