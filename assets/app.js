@@ -313,12 +313,14 @@ try {
     log("Resultat recu du Simulateur Red Team", "ok");
     (async () => {
       try {
-        const base = (apiUrl() || "").replace(/\/analyze\/?$/, "");
-        const resp = await fetch(base + "/last-audio", { signal: AbortSignal.timeout(5000) });
+        // TOUJOURS charger depuis le serveur LOCAL (l'URL memoriisee peut etre Vercel)
+        const resp = await fetch("http://localhost:8001/last-audio", { signal: AbortSignal.timeout(8000) });
         if (resp.ok) {
           const ab = await resp.arrayBuffer();
           await load(ab, "signal_du_simulateur.wav");
           log("Signal recharge : spectrogramme et indicateurs OK", "ok");
+        } else {
+          log("Rechargement signal impossible (HTTP " + resp.status + ")", "warn");
         }
       } catch (e) { log("Signal distant indisponible", "warn"); }
       show(r.verdict, r.verdict === "synthetic" ? "Voix synthétique détectée" : "Voix classée authentique",
