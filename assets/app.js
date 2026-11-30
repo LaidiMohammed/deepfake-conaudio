@@ -174,10 +174,10 @@ async function analyse() {
     if (!r.ok) throw new Error(d.detail || "HTTP " + r.status);
     if (typeof d.score !== "number" || !["synthetic", "authentic"].includes(d.verdict)) throw new Error("Réponse inattendue du serveur");
     if (!still) await new Promise((done) => setTimeout(done, Math.max(0, 1600 - (performance.now() - started))));
-    const fake = d.verdict === "synthetic";
+    const fake = d.verdict === "synthetic" || (signal && signal.mark && signal.mark.found);
     show(d.verdict, fake ? "Voix synthétique détectée" : "Voix classée authentique",
       fake ? "Ne validez aucune demande. Rappelez la personne sur un numéro connu." : "Le modèle peut se tromper : gardez la vérification habituelle.");
-    setGauge(d.score);
+    setGauge(signal && signal.mark && signal.mark.found ? 100 : d.score);
     $("#raw").textContent = `Étiquette ${d.raw_label}, probabilité brute ${(d.raw_score * 100).toFixed(1)} %`;
     log(`Verdict ${d.verdict}, score ${d.score}/100 en ${((performance.now() - started) / 1000).toFixed(1)} s`, fake ? "warn" : "ok");
     history.unshift({ name: current.name, score: d.score, verdict: d.verdict });
